@@ -60,7 +60,12 @@ test('connect Claude: consent in the browser, tokens, tools, then disconnect', a
 	const cspErrors: string[] = [];
 	consent.on('console', (m) => { if (/content security policy|refused to/i.test(m.text())) cspErrors.push(m.text()); });
 	let callback: string | null = null;
-	await consent.route('https://claude.ai/**', (route) => { callback = route.request().url(); return route.fulfill({ status: 200, body: 'stub' }); });
+	// Only the callback matters; claude.ai is never really contacted, and any other request to it is answered with a stub.
+	await consent.route('https://claude.ai/**', (route) => {
+		const u = route.request().url();
+		if (u.startsWith(CB)) callback = u;
+		return route.fulfill({ status: 200, contentType: 'text/html', body: 'stub' });
+	});
 
 	await consent.goto('/oauth/authorize?' + q);
 	await expect(consent.getByRole('heading', { name: 'Connect to Blair' })).toBeVisible();
