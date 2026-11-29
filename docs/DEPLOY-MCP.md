@@ -21,8 +21,9 @@ CI on the PR must be green: `check`, `security` (govulncheck, npm audit, gitleak
 ## Deploy (after the merge)
 
 ```sh
-# 1. Safety copy of the database (Blair also does this itself before migrating).
-docker exec blair /blair backup 2>/dev/null || cp -a ~/docker/blair/data ~/docker/blair/data.pre-mcp
+# 1. Safety copy of the database: a consistent snapshot into ~/docker/blair/data/backups/.
+#    (Blair also takes one itself before it applies the new migrations.)
+docker exec blair /blair backup
 
 # 2. Pull main and rebuild the image (the same command as the header of the compose file,
 #    plus the version label).
