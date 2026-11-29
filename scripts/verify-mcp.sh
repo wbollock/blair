@@ -8,6 +8,8 @@ set -uo pipefail
 BASE="${1:?usage: verify-mcp.sh BASE_URL [--off]}"; BASE="${BASE%/}"
 MODE="${2:-}"
 fail=0
+# A made-up OAuth-shaped token, built here so that no token-looking literal sits in the repo.
+FAKE="blair_oat_$(printf 'x%.0s' $(seq 1 43))"
 ok()  { printf '  ok    %s\n' "$1"; }
 bad() { printf '  FAIL  %s\n' "$1"; fail=1; }
 status() { curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$@"; }
@@ -43,10 +45,10 @@ echo "$hdr" | head -1 | grep -q ' 401' && ok "/mcp without a token is 401" || ba
 echo "$hdr" | grep -i '^www-authenticate:' | grep -q "resource_metadata=\"$BASE/.well-known/oauth-protected-resource/mcp\"" \
   && ok "401 carries resource_metadata" || bad "401 has no usable resource_metadata"
 
-s=$(status -X POST "$BASE/mcp" -H 'Authorization: Bearer blair_oat_notarealtokennotarealtokennotarealtoken1' -H 'Content-Type: application/json' -d '{}')
+s=$(status -X POST "$BASE/mcp" -H "Authorization: Bearer $FAKE" -H 'Content-Type: application/json' -d '{}')
 [ "$s" = 401 ] && ok "/mcp with a made-up token is 401" || bad "/mcp with a made-up token: $s"
 
-s=$(status "$BASE/api/v1/tasks" -H 'Authorization: Bearer blair_oat_notarealtokennotarealtokennotarealtoken1')
+s=$(status "$BASE/api/v1/tasks" -H "Authorization: Bearer $FAKE")
 [ "$s" = 403 ] && ok "an OAuth token is refused by the REST API (403)" || bad "REST API with an OAuth token: $s (want 403)"
 
 reg=$(json -X POST "$BASE/oauth/register" -H 'Content-Type: application/json' -d '{"redirect_uris":["https://evil.example/cb"]}')

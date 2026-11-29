@@ -28,7 +28,7 @@ jobs:
       - name: npm audit
         run: cd web && npm audit --audit-level=moderate
       - name: gitleaks (full history)
-        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.3 git /repo --redact
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.3 git /repo --redact -v
   image:
     runs-on: ubuntu-latest
     needs: [check, security]

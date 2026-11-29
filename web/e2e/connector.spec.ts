@@ -72,7 +72,7 @@ test('connect Claude: consent in the browser, tokens, tools, then disconnect', a
 	await consent.getByLabel('Code', { exact: true }).fill(second.code);
 	await consent.getByRole('button', { name: 'Verify' }).click();
 	await expect(consent.getByRole('heading', { name: 'Allow access?' })).toBeVisible();
-	await expect(consent.getByText('Claude')).toBeVisible();
+	await expect(consent.locator('strong', { hasText: 'Claude' }).first()).toBeVisible();
 	await expect(consent.getByText('cannot delete anything')).toBeVisible();
 	await consent.screenshot({ path: 'test-results/consent.png' });
 	await consent.getByRole('button', { name: 'Allow' }).click();
@@ -104,7 +104,7 @@ test('connect Claude: consent in the browser, tokens, tools, then disconnect', a
 
 	// The owner sees the app, and disconnecting cuts it off at once.
 	await page.goto('/settings?tab=apps');
-	await expect(page.getByText('Claude')).toBeVisible();
+	await expect(page.locator('.line b', { hasText: 'Claude' })).toBeVisible();
 	await expect(page.getByText('tasks:read, tasks:write')).toBeVisible();
 	await page.getByRole('button', { name: 'Disconnect' }).click();
 	await expect(page.getByText('No apps are connected.')).toBeVisible();
