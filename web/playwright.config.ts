@@ -15,6 +15,17 @@ export default defineConfig({
 	},
 	projects: [
 		{ name: 'desktop', testMatch: /desktop\.spec\.ts/, use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },
-		{ name: 'mobile', testMatch: /mobile\.spec\.ts/, dependencies: ['desktop'], use: { ...devices['Pixel 7'] } }
+		{ name: 'mobile', testMatch: /mobile\.spec\.ts/, dependencies: ['desktop'], use: { ...devices['Pixel 7'] } },
+		// Needs BLAIR_MCP_ENABLED=true and its own fresh server; independent of the desktop and mobile runs.
+		{
+			name: 'connector',
+			testMatch: /connector\.spec\.ts/,
+			use: {
+				...devices['Desktop Chrome'],
+				viewport: { width: 1280, height: 800 },
+				// The test follows the real redirect to the Claude callback. Make sure it can never actually reach it.
+				launchOptions: { args: ['--host-resolver-rules=MAP claude.ai ~NOTFOUND, MAP claude.com ~NOTFOUND'] }
+			}
+		}
 	]
 });
