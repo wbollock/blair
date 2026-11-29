@@ -54,18 +54,16 @@ test('connect Claude: consent in the browser, tokens, tools, then disconnect', a
 	const base = new URL(page.url()).origin;
 	const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: CB, state: 'abc123', code_challenge: challenge, code_challenge_method: 'S256', resource: base + '/mcp' });
 
-	// The user's browser, fresh (no Blair session): sign in, 2FA, consent. claude.ai is stubbed.
+	// The user's browser, fresh (no Blair session): sign in, 2FA, consent. claude.ai is unreachable by design.
 	const ctx = await browser.newContext();
 	const consent = await ctx.newPage();
 	const cspErrors: string[] = [];
 	consent.on('console', (m) => { if (/content security policy|refused to/i.test(m.text())) cspErrors.push(m.text()); });
-	let callback: string | null = null;
-	// Only the callback matters; claude.ai is never really contacted, and any other request to it is answered with a stub.
-	await consent.route('https://claude.ai/**', (route) => {
-		const u = route.request().url();
-		if (u.startsWith(CB)) callback = u;
-		return route.fulfill({ status: 200, contentType: 'text/html', body: 'stub' });
-	});
+	// Chromium is started with claude.ai and claude.com unresolvable (see playwright.config.ts), so
+	// nothing here can reach the real service. We still see the browser try: the 'request' event fires
+	// for the redirect only if the CSP let it go.
+	const attempted: string[] = [];
+	consent.on('request', (r) => { if (/^https:\/\/claude\.(ai|com)\//.test(r.url())) attempted.push(r.url()); });
 
 	await consent.goto('/oauth/authorize?' + q);
 	await expect(consent.getByRole('heading', { name: 'Connect to Blair' })).toBeVisible();
@@ -80,14 +78,17 @@ test('connect Claude: consent in the browser, tokens, tools, then disconnect', a
 	await expect(consent.locator('strong', { hasText: 'Claude' }).first()).toBeVisible();
 	await expect(consent.getByText('cannot delete anything')).toBeVisible();
 	await consent.screenshot({ path: 'test-results/consent.png' });
+	// The server answers the consent POST with a 302 to the callback; that Location is what Claude gets.
+	const approved = consent.waitForResponse((r) => r.url().endsWith('/oauth/authorize') && r.request().method() === 'POST' && r.status() === 302);
 	await consent.getByRole('button', { name: 'Allow' }).click();
-
-	// The browser followed the 303 to claude.ai, which the CSP must allow.
-	await expect.poll(() => callback, { timeout: 10_000 }).not.toBeNull();
-	const cb = new URL(callback!);
+	const location = await (await approved).headerValue('location');
+	expect(location).not.toBeNull();
+	const cb = new URL(location!);
 	expect(cb.origin + cb.pathname).toBe(CB);
 	expect(cb.searchParams.get('state')).toBe('abc123');
 	expect(cb.searchParams.get('iss')).toBe(base);
+	// And the browser really went there: a CSP form-action block would stop the redirect and log an error.
+	await expect.poll(() => attempted.some((u) => u.startsWith(CB)), { timeout: 10_000 }).toBe(true);
 	const code = cb.searchParams.get('code')!;
 	expect(code).toMatch(/^blair_oac_/);
 	expect(cspErrors, 'the browser blocked something on the consent page').toEqual([]);
