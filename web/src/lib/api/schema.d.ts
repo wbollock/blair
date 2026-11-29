@@ -878,7 +878,8 @@ export interface paths {
          *     - `project_ref` / `column_ref`: the `ref` of an earlier op
          *     - `upsert`: matches on `data.external_source` + `data.external_id`
          *
-         *     Note ops also need the `notes:write` scope.
+         *     Note ops also need the `notes:write` scope, and `delete` ops on anything but
+         *     notes also need `tasks:delete`; without it the whole request is refused with 403.
          */
         post: operations["batch"];
         delete?: never;
@@ -1040,6 +1041,8 @@ export interface components {
             recovery_codes_remaining: number;
         };
         AuthStatus: {
+            /** @description Whether the MCP connector and OAuth endpoints are switched on (BLAIR_MCP_ENABLED) */
+            mcp_enabled: boolean;
             setup_required: boolean;
             /** @enum {string} */
             registration: "closed" | "invite" | "open";
@@ -3403,6 +3406,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
             /** @description At least one op failed; nothing was written */
             422: {
                 headers: {

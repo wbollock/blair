@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -467,4 +468,116 @@ func TestTodayCountsEveryOverdueTaskWithoutLoadingThem(t *testing.T) {
 	if got := mustCall(t, s, "today", nil)["overdue_count"]; got != float64(5) {
 		t.Fatalf("overdue_count = %v, want 5 (finished tasks do not count)", got)
 	}
+}
+
+func TestTrashedTasksAreGoneToTheConnection(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := e.session("rw")
+	made := mustCall(t, s, "create_task", map[string]any{"title": "to be trashed"})
+	id := made["id"].(string)
+	done := mustCall(t, s, "complete_task", map[string]any{"id": id})
+	if err := e.svc.DeleteTask(ctx, e.user, id, false); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string]map[string]any{
+		"get_task":      {"id": id},
+		"complete_task": {"id": id}, // already done: this used to report success on a trashed task
+		"update_task":   {"id": id, "version": done["version"], "title": "edited"},
+		"move_task":     {"id": id},
+	} {
+		if _, errText := call(t, s, name, args); errText != "not found" {
+			t.Errorf("%s on a trashed task: %q, want not found", name, errText)
+		}
+	}
+	if n := len(mustCall(t, s, "search", map[string]any{"query": "trashed"})["tasks"].([]any)); n != 0 {
+		t.Errorf("search returned %d trashed tasks", n)
+	}
+}
+
+func TestArchivedProjectsCanBeReadButNotFilled(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	proj, err := e.svc.CreateProject(ctx, e.user, service.ProjectCreate{Name: "Old"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := proj.ID
+	made, err := e.svc.CreateTask(ctx, e.user, service.TaskCreate{Title: "kept", ProjectID: &pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.UpdateProject(ctx, e.user, pid, service.ProjectPatch{Archived: service.Some(true)}, 0); err != nil {
+		t.Fatal(err)
+	}
+	s := e.session("rw")
+	done := mustCall(t, s, "complete_task", map[string]any{"id": made.Task.ID})
+	if done["project"] != "Old" {
+		t.Fatalf("a task in an archived project lost its project name: %v", done["project"])
+	}
+	moved := mustCall(t, s, "move_task", map[string]any{"id": made.Task.ID, "column": "To do"})
+	if moved["project"] != "Old" {
+		t.Fatalf("moving within an archived project: %v", moved)
+	}
+	for name, args := range map[string]map[string]any{
+		"create_task": {"title": "new", "project": "Old"},
+		"move_task":   {"id": made.Task.ID, "project": "Old"},
+		"update_task": {"id": made.Task.ID, "version": moved["version"], "project": "Old"},
+	} {
+		if _, errText := call(t, s, name, args); !strings.Contains(errText, "archived") {
+			t.Errorf("%s into an archived project: %q", name, errText)
+		}
+	}
+	got := mustCall(t, s, "list_tasks", map[string]any{"project": "Old"}) // the move above reopened it
+	if len(got["tasks"].([]any)) != 1 {
+		t.Fatal("an archived project's tasks must stay readable")
+	}
+}
+
+// plan_today only adds. Reading the plan is the today tool, which a read-only grant can use.
+func TestPlanTodayOnlyAddsAndTodayReadsThePlan(t *testing.T) {
+	e := newEnv(t)
+	rw := e.session("rw")
+	made := mustCall(t, rw, "create_task", map[string]any{"title": "plan me"})
+	if _, errText := call(t, rw, "plan_today", map[string]any{"add_task_ids": []string{}}); errText == "" {
+		t.Fatal("plan_today with no ids must be refused")
+	}
+	if _, errText := call(t, rw, "plan_today", nil); errText == "" {
+		t.Fatal("plan_today with no arguments must be refused")
+	}
+	mustCall(t, rw, "plan_today", map[string]any{"add_task_ids": []string{made["id"].(string)}})
+	ro := e.session("ro")
+	if got := mustCall(t, ro, "today", nil)["planned"].([]any); len(got) != 1 {
+		t.Fatalf("a read-only grant could not read the plan: %v", got)
+	}
+	var writes int
+	if err := e.db.R.QueryRow(`SELECT count(*) FROM audit_events WHERE kind = 'mcp.write' AND detail LIKE '%plan_today%'`).Scan(&writes); err != nil || writes != 1 {
+		t.Fatalf("%d plan_today audit rows (%v), want 1: refused and read calls must not be audited as writes", writes, err)
+	}
+}
+
+// A token check that fails for a reason that is not the token's gets 503, with no challenge and no strike.
+func TestAnUnavailableTokenCheckIsA503NotA401(t *testing.T) {
+	e := newEnv(t)
+	srv := httptest.NewServer(Handler(e.svc, errVerifier{}, Config{Version: "test", MetadataURL: metaURL}))
+	defer srv.Close()
+	for range 40 { // far past the 30/min failed-authentication limit
+		req, _ := http.NewRequest("POST", srv.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		req.Header.Set("Authorization", "Bearer blair_oat_whatever")
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusServiceUnavailable || res.Header.Get("WWW-Authenticate") != "" || res.Header.Get("Retry-After") == "" {
+			t.Fatalf("status %d, challenge %q, retry-after %q", res.StatusCode, res.Header.Get("WWW-Authenticate"), res.Header.Get("Retry-After"))
+		}
+	}
+}
+
+type errVerifier struct{}
+
+func (errVerifier) VerifyAccessToken(context.Context, string) (*oauth.Principal, error) {
+	return nil, fmt.Errorf("%w: database is locked", oauth.ErrUnavailable)
 }

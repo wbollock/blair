@@ -36,6 +36,7 @@ type authStatus struct {
 	MFAPending    bool          `json:"mfa_pending"`
 	User          *service.User `json:"user"`
 	Version       string        `json:"version"`
+	MCPEnabled    bool          `json:"mcp_enabled"`
 }
 
 func (a *API) authStatus(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +45,7 @@ func (a *API) authStatus(w http.ResponseWriter, r *http.Request) {
 		Registration:  a.svc.Options().Registration,
 		Require2FA:    a.svc.Options().Require2FA,
 		Version:       a.cfg.Version,
+		MCPEnabled:    a.cfg.MCPEnabled,
 	}
 	if u := userFrom(r.Context()); u != nil {
 		st.Authenticated, st.User = true, u

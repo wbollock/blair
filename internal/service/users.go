@@ -912,6 +912,10 @@ func (s *Service) AdminUpdateUser(ctx context.Context, admin *User, id string, p
 		}
 		if p.Disabled.V {
 			_ = s.RevokeOtherSessions(ctx, id, "")
+			// Connected apps are not revived by re-enabling the account: coming back takes a new sign-in.
+			if err := s.RevokeOAuthGrants(ctx, id, "account_disabled"); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if p.IsAdmin.Set {

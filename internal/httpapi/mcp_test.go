@@ -378,3 +378,19 @@ func TestMCPAndOAuthLogsCarryNoSecretsOrContent(t *testing.T) {
 		}
 	}
 }
+
+// The web app learns whether the connector is on, so Settings can hide the section when it is not.
+func TestAuthStatusReportsWhetherTheConnectorIsOn(t *testing.T) {
+	off := newHarness(t, service.Options{Registration: "closed"})
+	r := off.browser().do("GET", "/api/v1/auth/status", nil)
+	expect(t, r, 200)
+	if r.body["mcp_enabled"] != false {
+		t.Fatalf("connector off: %v", r.body["mcp_enabled"])
+	}
+	on := newHarnessWith(t, service.Options{Registration: "closed"}, true)
+	r = on.browser().do("GET", "/api/v1/auth/status", nil)
+	expect(t, r, 200)
+	if r.body["mcp_enabled"] != true {
+		t.Fatalf("connector on: %v", r.body["mcp_enabled"])
+	}
+}

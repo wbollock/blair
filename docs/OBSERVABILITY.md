@@ -9,7 +9,7 @@ task titles or descriptions** in any log field, metric attribute or span. A test
 | Metric | Type | Attributes |
 | --- | --- | --- |
 | `blair.oauth.events` | counter | `event`: `client_registered`, `registration_denied`, `registration_opened`, `authorize`, `authorize_denied`, `login_failure`, `mfa_failure`, `owner_mismatch`, `token_issued`, `token_refreshed`, `refresh_reuse`, `code_reuse`, `revoke` |
-| `blair.mcp.requests` | counter | `outcome`: `ok`, `unauthorized`, `insufficient_scope`, `origin_denied`, `rate_limited`, `address_denied` |
+| `blair.mcp.requests` | counter | `outcome`: `ok`, `unauthorized`, `unavailable` (the token could not be checked; answered 503), `insufficient_scope`, `origin_denied`, `rate_limited`, `address_denied` |
 | `blair.mcp.tool.calls` | counter | `tool` (one of the 12 names), `outcome`: `ok`, `error`, `rate_limited` |
 | `blair.mcp.tool.duration` | histogram, ms | `tool` |
 

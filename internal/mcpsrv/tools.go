@@ -95,6 +95,31 @@ func (r *refs) tasks(ts []*service.Task) []TaskOut {
 	return out
 }
 
+// live returns a task the user can see through this connection. A trashed task is treated as
+// gone: the connection never deletes, and it must not read or touch what the user deleted.
+func (s *server) live(ctx context.Context, u *service.User, id string) (*service.Task, error) {
+	t, err := s.svc.GetTask(ctx, u, id)
+	if err != nil {
+		return nil, err
+	}
+	if t.DeletedAt != nil {
+		return nil, service.ErrNotFound
+	}
+	return t, nil
+}
+
+// target is project for places a task is put: an archived project can be read but not filled.
+func (r *refs) target(ref string) (*service.Project, error) {
+	p, err := r.project(ref)
+	if err != nil {
+		return nil, err
+	}
+	if p.ArchivedAt != nil {
+		return nil, bad("project " + quote(p.Name) + " is archived; unarchive it in Blair first")
+	}
+	return p, nil
+}
+
 // project finds a project by id or (case-insensitive) name.
 func (r *refs) project(ref string) (*service.Project, error) {
 	if p, ok := r.projects[ref]; ok {
@@ -204,7 +229,7 @@ func (s *server) addTools(m *mcp.Server) {
 	register(s, m, &mcp.Tool{
 		Name:        "plan_today",
 		Title:       "Plan today",
-		Description: "Add tasks to today's plan and return the plan. This only adds; it never removes tasks from the plan.",
+		Description: "Add tasks to today's plan and return the plan. This only adds; it never removes tasks from the plan. To just read the plan, use today.",
 	}, "tasks:write", true, true, s.planToday)
 }
 
@@ -294,7 +319,7 @@ type getTaskOut struct {
 }
 
 func (s *server) getTask(ctx context.Context, u *service.User, in idIn) (getTaskOut, string, error) {
-	t, err := s.svc.GetTask(ctx, u, in.ID)
+	t, err := s.live(ctx, u, in.ID)
 	if err != nil {
 		return getTaskOut{}, "", err
 	}
@@ -460,14 +485,14 @@ func nonEmpty(s string) *string {
 }
 
 func (s *server) createTask(ctx context.Context, u *service.User, in createTaskIn) (TaskOut, string, error) {
-	r, err := s.refs(ctx, u, false)
+	r, err := s.refs(ctx, u, true)
 	if err != nil {
 		return TaskOut{}, "", err
 	}
 	c := service.TaskCreate{Title: in.Title, Description: in.Description, Priority: in.Priority,
 		DueDate: nonEmpty(in.DueDate), DueTime: nonEmpty(in.DueTime), ColumnName: nonEmpty(in.Column)}
 	if in.Project != "" {
-		p, err := r.project(in.Project)
+		p, err := r.target(in.Project)
 		if err != nil {
 			return TaskOut{}, "", err
 		}
@@ -482,9 +507,6 @@ func (s *server) createTask(ctx context.Context, u *service.User, in createTaskI
 	}
 	res, err := s.svc.CreateTask(ctx, u, c)
 	if err != nil {
-		return TaskOut{}, "", err
-	}
-	if r, err = s.refs(ctx, u, false); err != nil {
 		return TaskOut{}, "", err
 	}
 	return r.task(res.Task, true), res.Task.ID, nil
@@ -509,7 +531,10 @@ func (s *server) updateTask(ctx context.Context, u *service.User, in updateTaskI
 	if in.Version < 1 {
 		return TaskOut{}, "", bad("version is required: call get_task and pass the version it returns")
 	}
-	r, err := s.refs(ctx, u, false)
+	if _, err := s.live(ctx, u, in.ID); err != nil {
+		return TaskOut{}, "", err
+	}
+	r, err := s.refs(ctx, u, true)
 	if err != nil {
 		return TaskOut{}, "", err
 	}
@@ -533,7 +558,7 @@ func (s *server) updateTask(ctx context.Context, u *service.User, in updateTaskI
 		p.DueTime = service.Some(*in.DueTime)
 	}
 	if in.Project != nil {
-		pr, err := r.project(*in.Project)
+		pr, err := r.target(*in.Project)
 		if err != nil {
 			return TaskOut{}, "", err
 		}
@@ -575,7 +600,7 @@ func (s *server) updateTask(ctx context.Context, u *service.User, in updateTaskI
 }
 
 func (s *server) completeTask(ctx context.Context, u *service.User, in idIn) (TaskOut, string, error) {
-	cur, err := s.svc.GetTask(ctx, u, in.ID)
+	cur, err := s.live(ctx, u, in.ID)
 	if err != nil {
 		return TaskOut{}, "", err
 	}
@@ -585,7 +610,7 @@ func (s *server) completeTask(ctx context.Context, u *service.User, in idIn) (Ta
 			return TaskOut{}, "", err
 		}
 	}
-	r, err := s.refs(ctx, u, false)
+	r, err := s.refs(ctx, u, true)
 	if err != nil {
 		return TaskOut{}, "", err
 	}
@@ -601,11 +626,11 @@ type moveTaskIn struct {
 }
 
 func (s *server) moveTask(ctx context.Context, u *service.User, in moveTaskIn) (TaskOut, string, error) {
-	r, err := s.refs(ctx, u, false)
+	r, err := s.refs(ctx, u, true)
 	if err != nil {
 		return TaskOut{}, "", err
 	}
-	cur, err := s.svc.GetTask(ctx, u, in.ID)
+	cur, err := s.live(ctx, u, in.ID)
 	if err != nil {
 		return TaskOut{}, "", err
 	}
@@ -613,7 +638,7 @@ func (s *server) moveTask(ctx context.Context, u *service.User, in moveTaskIn) (
 	var target *service.Project
 	switch {
 	case in.Project != nil:
-		if target, err = r.project(*in.Project); err != nil {
+		if target, err = r.target(*in.Project); err != nil {
 			return TaskOut{}, "", err
 		}
 		m.ProjectID = service.Some(target.ID)
@@ -640,7 +665,7 @@ func (s *server) moveTask(ctx context.Context, u *service.User, in moveTaskIn) (
 }
 
 type planIn struct {
-	AddTaskIDs []string `json:"add_task_ids,omitempty" jsonschema:"ids of tasks to add to today's plan (up to 25); leave out to just read the plan"`
+	AddTaskIDs []string `json:"add_task_ids" jsonschema:"ids of tasks to add to today's plan, 1 to 25"`
 }
 
 type planOut struct {
@@ -649,6 +674,9 @@ type planOut struct {
 }
 
 func (s *server) planToday(ctx context.Context, u *service.User, in planIn) (planOut, string, error) {
+	if len(in.AddTaskIDs) == 0 {
+		return planOut{}, "", bad("give at least one task id; use the today tool to read the plan")
+	}
 	if len(in.AddTaskIDs) > 25 {
 		return planOut{}, "", bad("add at most 25 tasks at a time")
 	}
@@ -656,12 +684,7 @@ func (s *server) planToday(ctx context.Context, u *service.User, in planIn) (pla
 	if err != nil {
 		return planOut{}, "", err
 	}
-	var p *service.Plan
-	if len(in.AddTaskIDs) > 0 {
-		p, err = s.svc.AddToPlan(ctx, u, date, in.AddTaskIDs)
-	} else {
-		p, err = s.svc.GetPlan(ctx, u, date)
-	}
+	p, err := s.svc.AddToPlan(ctx, u, date, in.AddTaskIDs)
 	if err != nil {
 		return planOut{}, "", err
 	}

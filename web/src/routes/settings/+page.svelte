@@ -13,7 +13,7 @@
 		['profile', 'Profile'],
 		['security', 'Security'],
 		['tokens', 'API tokens'],
-		['apps', 'Connected apps'],
+		...(app.status?.mcp_enabled ? [['apps', 'Connected apps'] as [Tab, string]] : []),
 		['data', 'Data'],
 		...(app.me?.is_admin ? [['admin', 'Admin'] as [Tab, string]] : [])
 	]);

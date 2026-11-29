@@ -1265,7 +1265,8 @@ paths:
         - `project_ref` / `column_ref`: the `ref` of an earlier op
         - `upsert`: matches on `data.external_source` + `data.external_id`
 
-        Note ops also need the `notes:write` scope.
+        Note ops also need the `notes:write` scope, and `delete` ops on anything but
+        notes also need `tasks:delete`; without it the whole request is refused with 403.
       x-scopes: [tasks:write]
       parameters:
         - { name: dry_run, in: query, schema: { type: boolean } }
@@ -1309,6 +1310,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BatchResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /export:
     get:
       tags: [Bulk]
@@ -1573,8 +1575,9 @@ components:
             recovery_codes_remaining: { type: integer }
     AuthStatus:
       type: object
-      required: [setup_required, registration, require_2fa, authenticated, mfa_pending, user, version]
+      required: [setup_required, registration, require_2fa, authenticated, mfa_pending, user, version, mcp_enabled]
       properties:
+        mcp_enabled: { type: boolean, description: Whether the MCP connector and OAuth endpoints are switched on (BLAIR_MCP_ENABLED) }
         setup_required: { type: boolean }
         registration: { type: string, enum: [closed, invite, open] }
         require_2fa: { type: boolean }

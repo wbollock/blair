@@ -1062,7 +1062,7 @@ func (s *Service) ListTasks(ctx context.Context, u *User, f TaskFilter) (*TaskPa
 	}
 	if f.Overdue {
 		today := s.clock().In(u.Location()).Format("2006-01-02")
-		where, args = append(where, "t.due_date < ? AND t.status NOT IN ('done','cancelled')"), append(args, today)
+		where, args = append(where, overdueSQL), append(args, today)
 	}
 	if f.Q != "" {
 		where = append(where, "t.id IN (SELECT ref_id FROM search_fts WHERE search_fts MATCH ? AND kind = 'task' AND owner_id = ?)")
@@ -1133,10 +1133,13 @@ func (s *Service) ListTasks(ctx context.Context, u *User, f TaskFilter) (*TaskPa
 	return page, s.decorate(ctx, s.db.R, u, page.Data)
 }
 
+// overdueSQL is what "overdue" means everywhere: the list filter and the count must agree.
+const overdueSQL = "t.due_date < ? AND t.status NOT IN ('done','cancelled')"
+
 // CountOverdue counts the user's open tasks whose due date has passed, without loading them.
 func (s *Service) CountOverdue(ctx context.Context, u *User) (int, error) {
 	today := s.clock().In(u.Location()).Format("2006-01-02")
 	var n int
-	err := s.db.R.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE owner_id = ? AND deleted_at IS NULL AND due_date < ? AND status NOT IN ('done','cancelled')`, u.ID, today).Scan(&n)
+	err := s.db.R.QueryRowContext(ctx, `SELECT count(*) FROM tasks t WHERE t.owner_id = ? AND t.deleted_at IS NULL AND `+overdueSQL, u.ID, today).Scan(&n)
 	return n, err
 }

@@ -604,7 +604,8 @@ custom connector at `https://<host>/mcp`.
 - **Tools** (no delete): `list_tasks`, `search`, `get_task`, `today`,
   `overdue`, `slipping`, `list_projects`, `create_task`, `update_task`
   (needs the task's `version`, the ETag), `complete_task`, `move_task`,
-  `plan_today` (adds only).
+  `plan_today` (adds only; read the plan with `today`). Trashed tasks are invisible to every tool, and
+  archived projects can be read but not added to.
 - **Limits**: 120 requests per minute and 30 writes per minute per grant;
   failed authentication 30 per minute per address; token endpoint 60 per minute
   per address.

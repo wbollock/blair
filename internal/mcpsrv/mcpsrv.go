@@ -133,6 +133,14 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 		}
 		p, err := s.ver.VerifyAccessToken(r.Context(), fields[1])
 		if err != nil {
+			if !errors.Is(err, oauth.ErrInvalidToken) {
+				// Not the token's fault: do not tell the client it is bad, and do not count it against the address.
+				slog.ErrorContext(r.Context(), "mcp token check failed", "err", err)
+				telemetry.Count(r.Context(), "blair.mcp.requests", attribute.String("outcome", "unavailable"))
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			reject("invalid_token")
 			return
 		}

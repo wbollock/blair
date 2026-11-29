@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -1076,5 +1077,45 @@ func TestRegistrationNotifiesTheOwner(t *testing.T) {
 	}
 	if err := e.db.R.QueryRow(`SELECT count(*) FROM audit_events WHERE user_id = ? AND kind = 'oauth.client_registered'`, e.user.ID).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("audit rows: %d (%v), want 1", n, err)
+	}
+}
+
+// Disabling an account disconnects its apps for good: re-enabling it must not bring them back.
+func TestDisablingAnAccountDisconnectsItsAppsForGood(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	cid := e.register(callback)
+	_, tok := e.exchange(cid, e.connect(cid, nil), verifier)
+	admin := &service.User{ID: "cli"}
+	if _, err := e.svc.AdminUpdateUser(ctx, admin, e.user.ID, service.AdminUserPatch{Disabled: service.Some(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.AdminUpdateUser(ctx, admin, e.user.ID, service.AdminUserPatch{Disabled: service.Some(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.o.VerifyAccessToken(ctx, tok["access_token"].(string)); err == nil {
+		t.Fatal("an access token came back to life when the account was re-enabled")
+	}
+	if st, _ := e.refresh(cid, tok["refresh_token"].(string)); st != 400 {
+		t.Fatal("a refresh token came back to life when the account was re-enabled")
+	}
+	if apps, _ := e.o.ListGrants(ctx, e.user.ID); len(apps) != 0 {
+		t.Fatalf("%d apps still listed", len(apps))
+	}
+}
+
+// A database problem is not a bad token: callers must be able to tell the two apart.
+func TestACheckThatCannotRunIsNotABadToken(t *testing.T) {
+	e := newEnv(t)
+	cid := e.register(callback)
+	_, tok := e.exchange(cid, e.connect(cid, nil), verifier)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := e.o.VerifyAccessToken(ctx, tok["access_token"].(string))
+	if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("a cancelled check gave %v, want ErrUnavailable", err)
+	}
+	if _, err := e.o.VerifyAccessToken(context.Background(), "blair_oat_"+strings.Repeat("x", 43)); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("an unknown token gave %v, want ErrInvalidToken", err)
 	}
 }

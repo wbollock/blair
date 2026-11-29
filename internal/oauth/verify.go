@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -13,6 +14,11 @@ import (
 
 // ErrInvalidToken is returned for unknown, expired, revoked or wrongly bound access tokens.
 var ErrInvalidToken = errors.New("invalid token")
+
+// ErrUnavailable means the token could not be checked (the database was busy or the request was
+// cancelled). It says nothing about the token, so callers answer 503, not 401: a 401 makes the
+// client throw away or refresh a perfectly good token.
+var ErrUnavailable = errors.New("token check unavailable")
 
 // Principal is who an access token speaks for.
 type Principal struct {
@@ -34,15 +40,24 @@ func (s *Server) VerifyAccessToken(ctx context.Context, tok string) (*Principal,
 	err := s.db.R.QueryRowContext(ctx, `SELECT t.expires_at, g.id, g.user_id, g.client_id, g.scope, g.resource, g.revoked_at, g.last_used_at
 		FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.token_hash = ? AND t.kind = 'access'`, hash(tok)).
 		Scan(&exp, &gid, &uid, &cid, &scope, &resource, &revoked, &lastUsed)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrInvalidToken
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	now := s.nowStr()
 	if revoked.Valid || now >= exp || resource != s.Resource() {
 		return nil, ErrInvalidToken
 	}
 	u, err := s.svc.GetUser(ctx, uid)
-	if err != nil || u.Disabled {
+	if errors.Is(err, service.ErrNotFound) {
+		return nil, ErrInvalidToken
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	if u.Disabled {
 		return nil, ErrInvalidToken
 	}
 	if !lastUsed.Valid || lastUsed.String < store.FormatTime(s.now().Add(-time.Minute)) {
