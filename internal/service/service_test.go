@@ -478,3 +478,37 @@ func ok2[A, B any](a A, b B, err error) (A, B) {
 	}
 	return a, b
 }
+
+// The overdue count and the overdue list are the same question and must always agree.
+func TestOverdueCountMatchesTheOverdueList(t *testing.T) {
+	f := newFixture(t)
+	u := f.user(t, "overdue@example.com")
+	past, future := "2000-01-01", "2999-01-01"
+	for _, c := range []struct {
+		status string
+		due    *string
+		trash  bool
+	}{{"todo", &past, false}, {"doing", &past, false}, {"waiting", &past, false}, {"done", &past, false}, {"cancelled", &past, false}, {"todo", &future, false}, {"todo", nil, false}, {"todo", &past, true}} {
+		st := c.status
+		res, err := f.s.CreateTask(f.ctx, u, TaskCreate{Title: "t", Status: &st, DueDate: c.due})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.trash {
+			if err := f.s.DeleteTask(f.ctx, u, res.Task.ID, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	page, err := f.s.ListTasks(f.ctx, u, TaskFilter{Overdue: true, Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := f.s.CountOverdue(f.ctx, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != len(page.Data) || n != 3 {
+		t.Fatalf("count %d, list %d, want both 3", n, len(page.Data))
+	}
+}

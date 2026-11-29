@@ -84,6 +84,12 @@ tags:
   - name: Tasks
   - name: Labels
   - name: Notes
+  - name: Plans
+    description: |
+      Optional daily plan: the tasks you picked to work on each day, separate from due dates.
+      Days are kept, so `GET /plans/slipping` can show tasks you keep planning but don't finish.
+      Use `today` for the date to mean today in your account's timezone. Scripts can record a
+      standup this way: `POST /plans/today/tasks {"task_ids": [...]}`.
   - name: Bulk
     description: Batch writes and export for migrations and backups.
   - name: Admin
@@ -432,6 +438,52 @@ paths:
       responses:
         "204": { description: Revoked }
         "404": { $ref: "#/components/responses/NotFound" }
+  /me/connected-apps:
+    get:
+      tags: [Account]
+      operationId: listConnectedApps
+      summary: Apps connected through OAuth (the MCP connector)
+      description: Browser session only. Each entry is one consent you gave; revoke it to cut the app off at once.
+      responses:
+        "200":
+          description: Connected apps, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ConnectedApp" } }
+  /me/connected-apps/registration:
+    post:
+      tags: [Account]
+      operationId: openAppRegistration
+      summary: Allow one new app to register for 10 minutes
+      description: |
+        Apps register themselves when you add them in Claude. Registration is closed otherwise, so a
+        stranger cannot create an app for you to approve by mistake. Needs a browser session and 2FA.
+        Call this, then add the connector in Claude within ten minutes.
+      responses:
+        "200":
+          description: Registration is open
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expires_at]
+                properties:
+                  expires_at: { type: string, format: date-time }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /me/connected-apps/{id}:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    delete:
+      tags: [Account]
+      operationId: revokeConnectedApp
+      summary: Disconnect an app (its access and refresh tokens stop working immediately)
+      responses:
+        "204": { description: Disconnected }
+        "404": { $ref: "#/components/responses/NotFound" }
   /me/audit:
     get:
       tags: [Account]
@@ -447,6 +499,46 @@ paths:
                 required: [data]
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
+
+  /notifications:
+    get:
+      tags: [Account]
+      operationId: listNotifications
+      summary: In-app notifications, newest first
+      description: |
+        Reminders that fired (`kind: reminder`, with the task's current title) and security
+        events (`kind: security.*`: a sign-in from a new browser, a failed 2FA check after a
+        correct password, password or 2FA changes, new API tokens). The app polls this.
+      x-scopes: [account:read]
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean }, description: Only unread notifications }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: Notifications
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, unread_count]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+                  unread_count: { type: integer }
+  /me/notifications/read:
+    post:
+      tags: [Account]
+      operationId: readNotifications
+      summary: Mark notifications read (all of them when ids is empty)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ids: { type: array, maxItems: 500, items: { type: string, format: uuid } }
+      responses:
+        "204": { description: Marked read }
 
   /projects:
     get:
@@ -524,7 +616,7 @@ paths:
       tags: [Projects]
       operationId: deleteProject
       summary: Delete a project and its tasks (notes are kept, unlinked)
-      x-scopes: [tasks:write]
+      x-scopes: [tasks:delete]
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -578,7 +670,7 @@ paths:
       operationId: deleteColumn
       summary: Delete a column
       description: A column with tasks needs `move_tasks_to`. The last `todo` or `done` column can't be deleted (409).
-      x-scopes: [tasks:write]
+      x-scopes: [tasks:delete]
       parameters:
         - { name: move_tasks_to, in: query, schema: { type: string, format: uuid } }
       responses:
@@ -705,7 +797,7 @@ paths:
       tags: [Tasks]
       operationId: deleteTask
       summary: Move to trash (or delete forever with permanent=true)
-      x-scopes: [tasks:write]
+      x-scopes: [tasks:delete]
       parameters:
         - { name: permanent, in: query, schema: { type: boolean } }
       responses:
@@ -823,7 +915,7 @@ paths:
       tags: [Tasks]
       operationId: deleteChecklistItem
       summary: Delete a checklist item
-      x-scopes: [tasks:write]
+      x-scopes: [tasks:delete]
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -894,7 +986,7 @@ paths:
       tags: [Labels]
       operationId: deleteLabel
       summary: Delete a label (removes it from tasks)
-      x-scopes: [tasks:write]
+      x-scopes: [tasks:delete]
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1024,6 +1116,99 @@ paths:
               schema: { $ref: "#/components/schemas/Task" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /plans/slipping:
+    get:
+      tags: [Plans]
+      operationId: listSlipping
+      summary: Open tasks planned on several past days without being finished
+      description: Days when a repeating task was completed don't count.
+      x-scopes: [tasks:read]
+      parameters:
+        - { name: min_days, in: query, schema: { type: integer, minimum: 1, default: 3 } }
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 365, default: 30 }, description: How far back to look }
+      responses:
+        "200":
+          description: Most-slipped first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Slipping" } }
+  /plans/{date}:
+    parameters:
+      - { name: date, in: path, required: true, schema: { type: string, example: today }, description: "YYYY-MM-DD, or today" }
+    get:
+      tags: [Plans]
+      operationId: getPlan
+      summary: A day's plan, in order
+      x-scopes: [tasks:read]
+      responses:
+        "200":
+          description: The day's plan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "422": { $ref: "#/components/responses/Validation" }
+    put:
+      tags: [Plans]
+      operationId: setPlan
+      summary: Replace a day's plan (the order of task_ids is kept)
+      x-scopes: [tasks:write, tasks:delete]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [task_ids]
+              properties:
+                task_ids: { type: array, maxItems: 200, items: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The day's plan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "422": { $ref: "#/components/responses/Validation" }
+  /plans/{date}/tasks:
+    parameters:
+      - { name: date, in: path, required: true, schema: { type: string, example: today }, description: "YYYY-MM-DD, or today" }
+    post:
+      tags: [Plans]
+      operationId: addToPlan
+      summary: Add tasks to a day's plan (tasks already in it are left alone)
+      x-scopes: [tasks:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [task_ids]
+              properties:
+                task_ids: { type: array, maxItems: 200, items: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The day's plan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plan" }
+        "422": { $ref: "#/components/responses/Validation" }
+  /plans/{date}/tasks/{id}:
+    parameters:
+      - { name: date, in: path, required: true, schema: { type: string, example: today }, description: "YYYY-MM-DD, or today" }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Plans]
+      operationId: removeFromPlan
+      summary: Take a task out of a day's plan
+      x-scopes: [tasks:delete]
+      responses:
+        "204": { description: Removed }
   /search:
     get:
       tags: [Tasks]
@@ -1080,7 +1265,8 @@ paths:
         - `project_ref` / `column_ref`: the `ref` of an earlier op
         - `upsert`: matches on `data.external_source` + `data.external_id`
 
-        Note ops also need the `notes:write` scope.
+        Note ops also need the `notes:write` scope, and `delete` ops on anything but
+        notes also need `tasks:delete`; without it the whole request is refused with 403.
       x-scopes: [tasks:write]
       parameters:
         - { name: dry_run, in: query, schema: { type: boolean } }
@@ -1124,6 +1310,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BatchResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /export:
     get:
       tags: [Bulk]
@@ -1335,7 +1522,7 @@ components:
       enum: [todo, doing, waiting, done, cancelled]
     Scope:
       type: string
-      enum: [tasks:read, tasks:write, notes:read, notes:write, export, account:read]
+      enum: [tasks:read, tasks:write, tasks:delete, notes:read, notes:write, export, account:read]
     Problem:
       type: object
       required: [type, title, status]
@@ -1388,8 +1575,9 @@ components:
             recovery_codes_remaining: { type: integer }
     AuthStatus:
       type: object
-      required: [setup_required, registration, require_2fa, authenticated, mfa_pending, user, version]
+      required: [setup_required, registration, require_2fa, authenticated, mfa_pending, user, version, mcp_enabled]
       properties:
+        mcp_enabled: { type: boolean, description: Whether the MCP connector and OAuth endpoints are switched on (BLAIR_MCP_ENABLED) }
         setup_required: { type: boolean }
         registration: { type: string, enum: [closed, invite, open] }
         require_2fa: { type: boolean }
@@ -1448,6 +1636,15 @@ components:
         last_used_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         token: { type: string, description: The secret. Only present in the create response. }
+    ConnectedApp:
+      type: object
+      required: [id, name, scopes, created_at, last_used_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: The name the app gave when it registered. Not verified. }
+        scopes: { type: array, items: { $ref: "#/components/schemas/Scope" }, description: Only tasks:read and tasks:write can be granted. }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, nullable: true }
     AuditEvent:
       type: object
       required: [id, kind, ip, user_agent, detail, created_at]
@@ -1458,6 +1655,32 @@ components:
         user_agent: { type: string }
         detail: { type: object, additionalProperties: true }
         created_at: { type: string, format: date-time }
+    Plan:
+      type: object
+      required: [date, task_ids, tasks]
+      properties:
+        date: { type: string, format: date }
+        task_ids: { type: array, items: { type: string, format: uuid } }
+        tasks: { type: array, items: { $ref: "#/components/schemas/Task" } }
+    Slipping:
+      type: object
+      required: [task, planned_days, first_planned, last_planned]
+      properties:
+        task: { $ref: "#/components/schemas/Task" }
+        planned_days: { type: integer, description: Past days it was planned and not finished }
+        first_planned: { type: string, format: date }
+        last_planned: { type: string, format: date }
+    Notification:
+      type: object
+      required: [id, kind, task_id, task_title, text, created_at, read_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, example: reminder, description: "reminder or security.<audit kind>" }
+        task_id: { type: string, format: uuid, nullable: true }
+        task_title: { type: string, nullable: true, description: The task's current title (reminders) }
+        text: { type: string, description: Message for security notifications; empty for reminders }
+        created_at: { type: string, format: date-time }
+        read_at: { type: string, format: date-time, nullable: true }
     Invite:
       type: object
       required: [id, email, expires_at, used_at, created_at]
@@ -1550,7 +1773,7 @@ components:
     Task:
       type: object
       required: [id, title, description, status, priority, project_id, column_id, due_date, due_time, labels, position, completed_at, deleted_at,
-        external_source, external_id, created_at, updated_at, version, checklist_total, checklist_done, is_overdue]
+        external_source, external_id, created_at, updated_at, version, checklist_total, checklist_done, is_overdue, remind_at, recurrence]
       properties:
         id: { type: string, format: uuid }
         title: { type: string, description: "Inline markdown (bold, italic, code, strike, links)" }
@@ -1561,6 +1784,8 @@ components:
         column_id: { type: string, format: uuid, nullable: true }
         due_date: { type: string, format: date, nullable: true }
         due_time: { type: string, nullable: true, example: "09:00" }
+        remind_at: { type: string, format: date-time, nullable: true, description: "When to show an in-app reminder. One per task; changing it re-arms the reminder." }
+        recurrence: { type: string, nullable: true, example: "FREQ=WEEKLY;BYDAY=MO", description: "Repeat rule, a subset of RFC 5545 RRULE: FREQ=DAILY|WEEKLY|MONTHLY|YEARLY, optional INTERVAL (1–365), BYDAY (weekly) and BYMONTHDAY (monthly), e.g. FREQ=WEEKLY;BYDAY=MO,TH. Marking a repeating task done logs the completion and moves it to its next date; cancelled ends the series." }
         labels: { type: array, items: { type: string, format: uuid } }
         position: { type: string }
         completed_at: { type: string, format: date-time, nullable: true }
@@ -1596,6 +1821,8 @@ components:
             column_name: { type: string, nullable: true }
             due_date: { type: string, format: date, nullable: true }
             due_time: { type: string, nullable: true }
+            remind_at: { type: string, format: date-time, nullable: true }
+            recurrence: { type: string, nullable: true, description: "See Task.recurrence. Without a due_date, the task starts at the rule's first date from today." }
             labels: { type: array, items: { type: string, format: uuid } }
             label_names: { type: array, items: { type: string } }
             create_missing: { type: boolean, description: Create unknown projects/labels named in the request }
@@ -1617,6 +1844,8 @@ components:
             column_name: { type: string, nullable: true }
             due_date: { type: string, format: date, nullable: true }
             due_time: { type: string, nullable: true }
+            remind_at: { type: string, format: date-time, nullable: true, description: null removes the reminder }
+            recurrence: { type: string, nullable: true, description: null stops repeating }
             labels: { type: array, items: { type: string, format: uuid }, nullable: true }
             label_names: { type: array, items: { type: string }, nullable: true }
             create_missing: { type: boolean }
@@ -1706,7 +1935,7 @@ components:
       type: object
       required: [kind, text, start, end, value]
       properties:
-        kind: { type: string, enum: [project, column, label, priority, date] }
+        kind: { type: string, enum: [project, column, label, priority, date, repeat] }
         text: { type: string }
         start: { type: integer, description: Byte offset into the input }
         end: { type: integer }
@@ -1723,6 +1952,7 @@ components:
         priority: { type: integer }
         due_date: { type: string, format: date }
         due_time: { type: string }
+        recurrence: { type: string, description: Canonical repeat rule from an "every …" phrase }
         labels: { type: array, items: { type: string } }
         labels_new: { type: array, items: { type: string } }
         tokens: { type: array, items: { $ref: "#/components/schemas/QuickAddToken" } }

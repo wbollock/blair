@@ -3,6 +3,7 @@
 	const keys = [
 		['q / n', 'Add a task'],
 		['Shift + Enter', 'Add and open details'],
+		['Ctrl / ⌘ + K', 'Jump to a task, project, view or action'],
 		['/', 'Search'],
 		['g then i · t · u · n', 'Go to Inbox · Today · Upcoming · Notes'],
 		['t', 'Triage the inbox'],
@@ -10,6 +11,7 @@
 		['Right-click or .', 'Quick actions on a task'],
 		['j / k', 'Move between tasks'],
 		['x', 'Complete'],
+		['p', "Add to / remove from today's plan (when the daily plan is on)"],
 		['0 – 4', 'Set priority'],
 		['Enter', 'Open task'],
 		['Delete', 'Move to trash'],

@@ -282,6 +282,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/connected-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Apps connected through OAuth (the MCP connector)
+         * @description Browser session only. Each entry is one consent you gave; revoke it to cut the app off at once.
+         */
+        get: operations["listConnectedApps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/connected-apps/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Allow one new app to register for 10 minutes
+         * @description Apps register themselves when you add them in Claude. Registration is closed otherwise, so a
+         *     stranger cannot create an app for you to approve by mistake. Needs a browser session and 2FA.
+         *     Call this, then add the connector in Claude within ten minutes.
+         */
+        post: operations["openAppRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/connected-apps/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disconnect an app (its access and refresh tokens stop working immediately) */
+        delete: operations["revokeConnectedApp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/audit": {
         parameters: {
             query?: never;
@@ -293,6 +354,45 @@ export interface paths {
         get: operations["listAudit"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * In-app notifications, newest first
+         * @description Reminders that fired (`kind: reminder`, with the task's current title) and security
+         *     events (`kind: security.*`: a sign-in from a new browser, a failed 2FA check after a
+         *     correct password, password or 2FA changes, new API tokens). The app polls this.
+         */
+        get: operations["listNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark notifications read (all of them when ids is empty) */
+        post: operations["readNotifications"];
         delete?: never;
         options?: never;
         head?: never;
@@ -642,6 +742,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/plans/slipping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open tasks planned on several past days without being finished
+         * @description Days when a repeating task was completed don't count.
+         */
+        get: operations["listSlipping"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{date}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description YYYY-MM-DD, or today */
+                date: string;
+            };
+            cookie?: never;
+        };
+        /** A day's plan, in order */
+        get: operations["getPlan"];
+        /** Replace a day's plan (the order of task_ids is kept) */
+        put: operations["setPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{date}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description YYYY-MM-DD, or today */
+                date: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add tasks to a day's plan (tasks already in it are left alone) */
+        post: operations["addToPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{date}/tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description YYYY-MM-DD, or today */
+                date: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Take a task out of a day's plan */
+        delete: operations["removeFromPlan"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
@@ -696,7 +878,8 @@ export interface paths {
          *     - `project_ref` / `column_ref`: the `ref` of an earlier op
          *     - `upsert`: matches on `data.external_source` + `data.external_id`
          *
-         *     Note ops also need the `notes:write` scope.
+         *     Note ops also need the `notes:write` scope, and `delete` ops on anything but
+         *     notes also need `tasks:delete`; without it the whole request is refused with 403.
          */
         post: operations["batch"];
         delete?: never;
@@ -810,7 +993,7 @@ export interface components {
         /** @enum {string} */
         Status: "todo" | "doing" | "waiting" | "done" | "cancelled";
         /** @enum {string} */
-        Scope: "tasks:read" | "tasks:write" | "notes:read" | "notes:write" | "export" | "account:read";
+        Scope: "tasks:read" | "tasks:write" | "tasks:delete" | "notes:read" | "notes:write" | "export" | "account:read";
         Problem: {
             /** @example urn:blair:problem:not_found */
             type: string;
@@ -858,6 +1041,8 @@ export interface components {
             recovery_codes_remaining: number;
         };
         AuthStatus: {
+            /** @description Whether the MCP connector and OAuth endpoints are switched on (BLAIR_MCP_ENABLED) */
+            mcp_enabled: boolean;
             setup_required: boolean;
             /** @enum {string} */
             registration: "closed" | "invite" | "open";
@@ -918,6 +1103,18 @@ export interface components {
             /** @description The secret. Only present in the create response. */
             token?: string;
         };
+        ConnectedApp: {
+            /** Format: uuid */
+            id: string;
+            /** @description The name the app gave when it registered. Not verified. */
+            name: string;
+            /** @description Only tasks:read and tasks:write can be granted. */
+            scopes: components["schemas"]["Scope"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_used_at: string | null;
+        };
         AuditEvent: {
             /** Format: uuid */
             id: string;
@@ -930,6 +1127,40 @@ export interface components {
             };
             /** Format: date-time */
             created_at: string;
+        };
+        Plan: {
+            /** Format: date */
+            date: string;
+            task_ids: string[];
+            tasks: components["schemas"]["Task"][];
+        };
+        Slipping: {
+            task: components["schemas"]["Task"];
+            /** @description Past days it was planned and not finished */
+            planned_days: number;
+            /** Format: date */
+            first_planned: string;
+            /** Format: date */
+            last_planned: string;
+        };
+        Notification: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description reminder or security.<audit kind>
+             * @example reminder
+             */
+            kind: string;
+            /** Format: uuid */
+            task_id: string | null;
+            /** @description The task's current title (reminders) */
+            task_title: string | null;
+            /** @description Message for security notifications; empty for reminders */
+            text: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            read_at: string | null;
         };
         Invite: {
             /** Format: uuid */
@@ -1058,6 +1289,16 @@ export interface components {
             due_date: string | null;
             /** @example 09:00 */
             due_time: string | null;
+            /**
+             * Format: date-time
+             * @description When to show an in-app reminder. One per task; changing it re-arms the reminder.
+             */
+            remind_at: string | null;
+            /**
+             * @description Repeat rule, a subset of RFC 5545 RRULE: FREQ=DAILY|WEEKLY|MONTHLY|YEARLY, optional INTERVAL (1–365), BYDAY (weekly) and BYMONTHDAY (monthly), e.g. FREQ=WEEKLY;BYDAY=MO,TH. Marking a repeating task done logs the completion and moves it to its next date; cancelled ends the series.
+             * @example FREQ=WEEKLY;BYDAY=MO
+             */
+            recurrence: string | null;
             labels: string[];
             position: string;
             /** Format: date-time */
@@ -1099,6 +1340,10 @@ export interface components {
             /** Format: date */
             due_date?: string | null;
             due_time?: string | null;
+            /** Format: date-time */
+            remind_at?: string | null;
+            /** @description See Task.recurrence. Without a due_date, the task starts at the rule's first date from today. */
+            recurrence?: string | null;
             labels?: string[];
             label_names?: string[];
             /** @description Create unknown projects/labels named in the request */
@@ -1127,6 +1372,13 @@ export interface components {
             /** Format: date */
             due_date?: string | null;
             due_time?: string | null;
+            /**
+             * Format: date-time
+             * @description null removes the reminder
+             */
+            remind_at?: string | null;
+            /** @description null stops repeating */
+            recurrence?: string | null;
             labels?: string[] | null;
             label_names?: string[] | null;
             create_missing?: boolean;
@@ -1217,7 +1469,7 @@ export interface components {
         };
         QuickAddToken: {
             /** @enum {string} */
-            kind: "project" | "column" | "label" | "priority" | "date";
+            kind: "project" | "column" | "label" | "priority" | "date" | "repeat";
             text: string;
             /** @description Byte offset into the input */
             start: number;
@@ -1236,6 +1488,8 @@ export interface components {
             /** Format: date */
             due_date?: string;
             due_time?: string;
+            /** @description Canonical repeat rule from an "every …" phrase */
+            recurrence?: string;
             labels?: string[];
             labels_new?: string[];
             tokens: components["schemas"]["QuickAddToken"][];
@@ -1900,6 +2154,74 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listConnectedApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connected apps, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ConnectedApp"][];
+                    };
+                };
+            };
+        };
+    };
+    openAppRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registration is open */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    revokeConnectedApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     listAudit: {
         parameters: {
             query?: never;
@@ -1919,6 +2241,57 @@ export interface operations {
                         data: components["schemas"]["AuditEvent"][];
                     };
                 };
+            };
+        };
+    };
+    listNotifications: {
+        parameters: {
+            query?: {
+                /** @description Only unread notifications */
+                unread?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notifications */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Notification"][];
+                        unread_count: number;
+                    };
+                };
+            };
+        };
+    };
+    readNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    ids?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Marked read */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2788,6 +3161,138 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listSlipping: {
+        parameters: {
+            query?: {
+                min_days?: number;
+                /** @description How far back to look */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Most-slipped first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Slipping"][];
+                    };
+                };
+            };
+        };
+    };
+    getPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description YYYY-MM-DD, or today */
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The day's plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            422: components["responses"]["Validation"];
+        };
+    };
+    setPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description YYYY-MM-DD, or today */
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    task_ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The day's plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            422: components["responses"]["Validation"];
+        };
+    };
+    addToPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description YYYY-MM-DD, or today */
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    task_ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The day's plan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            422: components["responses"]["Validation"];
+        };
+    };
+    removeFromPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description YYYY-MM-DD, or today */
+                date: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     search: {
         parameters: {
             query: {
@@ -2901,6 +3406,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
             /** @description At least one op failed; nothing was written */
             422: {
                 headers: {

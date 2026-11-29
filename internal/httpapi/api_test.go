@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,17 @@ type harness struct {
 
 func newHarness(t *testing.T, opts service.Options) *harness {
 	t.Helper()
+	return newHarnessWith(t, opts, false)
+}
+
+// newHarnessWith can serve the MCP connector; it needs the server's own URL as the issuer.
+func newHarnessWith(t *testing.T, opts service.Options, mcp bool) *harness {
+	t.Helper()
+	return newHarnessCfg(t, opts, mcp, nil)
+}
+
+func newHarnessCfg(t *testing.T, opts service.Options, mcp bool, mutate func(*Config)) *harness {
+	t.Helper()
 	db, err := store.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -44,8 +56,17 @@ func newHarness(t *testing.T, opts service.Options) *harness {
 	h := &harness{t: t, svc: svc, now: time.Now()}
 	svc.SetClock(func() time.Time { return h.now })
 	jsonDoc, _ := api.JSON()
-	handler := New(svc, db, Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, OpenAPIYAML: api.YAML, OpenAPIJSON: jsonDoc, Version: "test"})
-	h.srv = httptest.NewServer(handler)
+	h.srv = httptest.NewUnstartedServer(nil)
+	cfg := Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, OpenAPIYAML: api.YAML, OpenAPIJSON: jsonDoc, Version: "test"}
+	if mcp {
+		cfg.BaseURL, _ = url.Parse("http://" + h.srv.Listener.Addr().String())
+		cfg.MCPEnabled = true
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	h.srv.Config.Handler = New(svc, db, cfg)
+	h.srv.Start()
 	t.Cleanup(h.srv.Close)
 
 	doc, err := api.Load()
@@ -211,6 +232,32 @@ func TestEndToEndContract(t *testing.T) {
 		t.Fatal("412 should include current")
 	}
 	delete(b.header, "If-Match")
+
+	// Reminders and notifications.
+	rem := b.do("PATCH", "/api/v1/tasks/"+tid, map[string]any{"remind_at": "2020-01-01T09:00:00Z"})
+	expect(t, rem, 200)
+	if rem.str("remind_at") != "2020-01-01T09:00:00.000Z" {
+		t.Fatalf("remind_at = %s", rem.raw)
+	}
+	if _, err := h.svc.FireReminders(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	notes := b.do("GET", "/api/v1/notifications?unread=true", nil)
+	expect(t, notes, 200)
+	if notes.body["unread_count"].(float64) < 1 {
+		t.Fatalf("no reminder notification: %s", notes.raw)
+	}
+	expect(t, b.do("POST", "/api/v1/me/notifications/read", map[string]any{}), 204)
+	expect(t, b.do("PATCH", "/api/v1/tasks/"+tid, map[string]any{"remind_at": nil}), 200)
+
+	// Daily plan.
+	plan := b.do("POST", "/api/v1/plans/today/tasks", map[string]any{"task_ids": []string{tid}})
+	expect(t, plan, 200)
+	expect(t, b.do("GET", "/api/v1/plans/today", nil), 200)
+	expect(t, b.do("PUT", "/api/v1/plans/"+plan.str("date"), map[string]any{"task_ids": []string{tid}}), 200)
+	expect(t, b.do("GET", "/api/v1/plans/slipping?min_days=1", nil), 200)
+	expect(t, b.do("GET", "/api/v1/plans/not-a-date", nil), 422)
+	expect(t, b.do("DELETE", "/api/v1/plans/today/tasks/"+tid, nil), 204)
 
 	inbox := b.do("POST", "/api/v1/tasks", map[string]any{"title": "Inbox thing"})
 	expect(t, inbox, 201)

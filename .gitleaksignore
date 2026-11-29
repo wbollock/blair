@@ -1,0 +1,4 @@
+# A made-up token in an earlier commit of the MCP connector PR (scripts/verify-mcp.sh, since fixed
+# to build its fake token at runtime). The curl-auth-header rule matched it across lines. It never was
+# a credential.
+c060ab503f9efbafa21f5a755b8dbab35d0150c3:scripts/verify-mcp.sh:curl-auth-header:41
