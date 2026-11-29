@@ -34,11 +34,15 @@ description = "Go and web unit tests"
 run = ["go test -race ./...", "cd web && npx vitest run"]
 
 [tasks.lint]
-description = "go vet, gofmt and svelte-check"
+description = "go vet, gofmt and svelte-check (TypeScript 6, then 7)"
 run = [
   "go vet ./...",
   "test -z \"$(gofmt -l cmd internal api)\" || (gofmt -l cmd internal api; exit 1)",
   "cd web && npx svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+  # TypeScript 7 (the native compiler) has no JS API, so SvelteKit and the check above stay on TypeScript 6.
+  # It is installed separately as @typescript/native and svelte-check can use it in this experimental mode.
+  # It runs as a second opinion, so a TS 7 problem shows up early without replacing the proven checker.
+  "cd web && npx svelte-check --tsgo-experimental-api --tsconfig ./tsconfig.json --fail-on-warnings",
 ]
 
 [tasks.check]
