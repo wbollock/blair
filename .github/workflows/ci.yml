@@ -61,7 +61,7 @@ jobs:
       - name: server log (a throwaway CI server; it contains its own one-time setup link)
         if: failure()
         run: tail -80 "$RUNNER_TEMP/blair.log"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: connector-e2e-results
