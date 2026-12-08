@@ -23,6 +23,9 @@ async function api(page: Page, method: string, path: string, body?: unknown) {
 }
 
 test('connect Claude: consent in the browser, tokens, tools, then disconnect', async ({ page, browser, request }) => {
+	// The 2FA code for sign-in must come from a later 30-second step than the one used to enrol, so
+	// the test can wait up to 30 s for it. Playwright's default 30 s limit made it fail about half the time.
+	test.setTimeout(120_000);
 	const setupUrl = process.env.SETUP_URL;
 	test.skip(!setupUrl, 'SETUP_URL not set');
 
